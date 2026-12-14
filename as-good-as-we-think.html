@@ -101,6 +101,7 @@ const params = new URLSearchParams(location.search);
 let S = {step:'welcome', code:(params.get('code')||'').toUpperCase(), org:'', preview:false, about:{}, answers:{}, startedAt:null, missing:new Set(), err:''};
 const store = { get(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }, del(k){ try{ localStorage.removeItem(k); }catch(e){} } };
 const key = () => 'agwt:' + S.code + ':' + (S.about.email||'').toLowerCase();
+function ping(event){ if (S.preview) return; try { fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({event, code:S.code, about:{name:S.about.name, email:S.about.email, title:S.about.title, function:S.about.function, organisation:S.about.organisation}})}).catch(()=>{}); } catch(e){} }
 function save(){ if (!S.code || !S.about.email) return; store.set(key(), {about:S.about, answers:S.answers, step:S.step, startedAt:S.startedAt}); const el = $('#saved'); if (el) el.textContent = 'Saved on this device'; }
 const STEPS = () => ['welcome','about', ...SECTIONS.map((_,i) => 's'+i), 'review', 'done'];
 
@@ -234,7 +235,7 @@ async function start(){
     const r = await fetch(API + '?code=' + encodeURIComponent(S.code));
     if (r.status === 404 && r.headers.get('content-type') && !r.headers.get('content-type').includes('json')) throw new Error('no-api');
     const j = await r.json();
-    if (!j.ok){ S.err = "That code wasn't recognised. Check your invitation email, or reply to it and Katie will help."; return render(); }
+    if (!j.ok){ ping('badcode'); S.err = "That code wasn't recognised. Check your invitation email, or reply to it and Katie will help."; return render(); }
     S.org = j.organisation || '';
   } catch(err){
     if (S.code !== 'PREVIEW'){ S.err = "We couldn't check your code just now. Please try again in a moment."; return render(); }
@@ -247,6 +248,7 @@ function next(){
   if (st === 'about'){
     const a = S.about;
     if (!a.name || !a.email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) || !a.function || (!S.org && !a.organisation)){ S.err = 'Please add your name, a valid work email, your function' + (S.org ? '' : ' and organisation') + '.'; return render(); }
+    const sk = 'agwt-started:' + key(); if (!store.get(sk)){ ping('start'); store.set(sk, 1); }
     const saved = store.get(key());
     if (saved && saved.answers && Object.keys(saved.answers).length && !Object.keys(S.answers).length){ S.answers = saved.answers; S.startedAt = saved.startedAt || S.startedAt; const resume = saved.step && saved.step.startsWith('s') ? saved.step : 's0'; S.step = resume; save(); render(); window.scrollTo(0,0); return; }
     S.step = 's0';

@@ -1,6 +1,7 @@
 // /api/agwt — "The Executive CX Alignment Review"
 // GET  /api/agwt?code=XXXX  -> { ok, organisation }      (checks an access code)
 // POST /api/agwt            -> { ok }                    (emails one completed response to Katie)
+// POST /api/agwt {event}    -> { ok }                    (alert to Katie: 'start' or 'badcode')
 //
 // Environment variables (Vercel > Project > Settings > Environment Variables):
 //   RESEND_API_KEY  your Resend API key (already used by your existing assessment)
@@ -58,6 +59,38 @@ function summaryHtml(p) {
   return h + '</div>';
 }
 
+// Short alert emails to Katie: someone has started, or someone typed a code that isn't recognised.
+// The page sends these quietly in the background; a failure here never stops anyone.
+async function alert(p, list, res) {
+  const code = String(p.code || '').trim().toUpperCase().slice(0, 40);
+  const a = p.about || {};
+  let subject, html;
+  if (p.event === 'start' && has(list, code)) {
+    const org = list[code] || a.organisation || '';
+    subject = `Started: ${a.name || 'Someone'} · ${org} · Executive CX Alignment Review`;
+    html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#2a0a1d">
+      <p><b>${esc(a.name)}</b> has started the review.</p>
+      <p>${esc(a.title)}${a.function ? ' (' + esc(a.function) + ')' : ''}<br>${esc(org)}<br>${esc(a.email)}<br>Code ${esc(code)}</p>
+      <p style="color:#5b4652">You'll get a separate "new response" email when they finish. If that doesn't arrive, they haven't submitted yet.</p></div>`;
+  } else if (p.event === 'badcode' && code && !has(list, code)) {
+    subject = `Code not recognised: ${code} · Executive CX Alignment Review`;
+    html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#2a0a1d">
+      <p>Someone just tried the access code <b>${esc(code)}</b> and it wasn't recognised.</p>
+      <p style="color:#5b4652">If this is one of your codes, check AGWT_CODES (and AGWT_CODES_EXTRA) in Vercel, then redeploy.</p></div>`;
+  } else {
+    return res.status(200).json({ ok: true });
+  }
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: sender(), to: String(process.env.AGWT_TO || '').split(',').map(s => s.trim()).filter(Boolean), subject, html })
+    });
+    if (!r.ok) console.error('Resend alert error', r.status, await r.text().catch(() => ''));
+  } catch (e) { console.error('Alert failed', e); }
+  return res.status(200).json({ ok: true });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const list = codes();
@@ -72,6 +105,7 @@ export default async function handler(req, res) {
 
   let p = req.body;
   if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = null; } }
+  if (p && p.event) return alert(p, list, res);
   if (!p || !p.meta || !p.about || !p.answers) return res.status(400).json({ ok: false, error: 'bad payload' });
   const code = String(p.meta.code || '').toUpperCase();
   if (!has(list, code)) return res.status(403).json({ ok: false, error: 'code' });
